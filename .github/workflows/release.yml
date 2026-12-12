@@ -23,11 +23,13 @@ jobs:
         arch: [amd64, arm64]
     steps:
       - name: Checkout
-        uses: actions/checkout@v7
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: Build
         id: build
-        uses: coalaura/build@v1
+        uses: coalaura/build@87774a6eeefef1966a15619db4aeb75ad97b7832 # v1
         with:
           os: ${{ matrix.os }}
           arch: ${{ matrix.arch }}
@@ -37,11 +39,45 @@ jobs:
           go-flags: |
             -ldflags=-X main.version=${{ github.ref_name }}
 
+      - name: Upload unsigned binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: unsigned-beep-${{ matrix.os }}-${{ matrix.arch }}
+          path: ${{ steps.build.outputs.path }}
+          if-no-files-found: error
+          retention-days: 1
+
+  sign:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: release
+    permissions: {}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [linux, windows]
+        arch: [amd64, arm64]
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: unsigned-beep-${{ matrix.os }}-${{ matrix.arch }}
+          path: dist
+
+      - name: Load the pinned signing image
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=coalaura/builder@sha256:f236584330dfbf0440e66e7e011c04fbe2e13c0d5781db7faf1c538c16b1b40e
+          docker pull "$image"
+          # The pinned sign action uses a local tag when the image is present.
+          id=$(docker image inspect --format '{{.Id}}' "$image")
+          docker tag "$id" coalaura/builder:v0.4.3
+
       - name: Sign
         id: sign
-        uses: coalaura/sign@v1
+        uses: coalaura/sign@cacc2321b4261606654bf2abea44b62ee41d5edb # v1
         with:
-          path: ${{ steps.build.outputs.path }}
+          path: dist/beep-${{ matrix.os }}-${{ matrix.arch }}${{ matrix.os == 'windows' && '.exe' || '' }}
           key: ${{ secrets.COALAURA_PFX }}
           passphrase: ${{ secrets.COALAURA_PFX_PASSWORD }}
           chain: |
@@ -49,7 +85,7 @@ jobs:
             https://wiese2.org/pki/root.pem
 
       - name: Upload signed binary
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: signed-beep-${{ matrix.os }}-${{ matrix.arch }}
           path: ${{ steps.sign.outputs.path }}
@@ -57,7 +93,7 @@ jobs:
 
   release:
     name: Publish release
-    needs: build
+    needs: sign
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -66,7 +102,7 @@ jobs:
       artifact-metadata: write
     steps:
       - name: Download signed binaries
-        uses: actions/download-artifact@v8
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: signed-beep-*
           merge-multiple: true
@@ -77,12 +113,12 @@ jobs:
         run: sha256sum -b beep-* > SHA256SUMS
 
       - name: Attest signed binaries
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4
         with:
           subject-checksums: dist/SHA256SUMS
 
       - name: Publish release
-        uses: softprops/action-gh-release@v3
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
           files: |
